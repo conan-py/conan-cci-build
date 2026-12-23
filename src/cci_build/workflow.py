@@ -1,6 +1,7 @@
 """
     Main workflow for building the packages.
 """
+import re
 from os import path
 from pathlib import Path
 from typing import Tuple, List, Optional, Any
@@ -9,6 +10,7 @@ from conan.api.conan_api import ConanAPI
 from conan.api.model import RecipeReference, Remote, ListPattern, PackagesList
 from conan.api.output import ConanOutput
 from conan.cli.formatters.graph.graph import _render_graph
+from conan.errors import ConanException
 from conan.cli.formatters.graph.info_graph_html import graph_info_html
 from conan.internal.errors import NotFoundException
 from conan.internal.graph.graph import DepsGraph, BINARY_BUILD
@@ -22,7 +24,7 @@ from cci_build.model.context import Context
 from cci_build.model.settings.types import PackageEntry
 from cci_build.package_parser import load_package_string
 from cci_build.profile_matcher import include_rules
-from cci_build.teamcity import teamcity_build_statistic, publish_teamcity_artifact, teamcity_build_status
+from cci_build.teamcity import teamcity_build_statistic, publish_teamcity_artifact, teamcity_build_problem
 from cci_build.template.render import render_packages_file
 
 
@@ -277,10 +279,38 @@ class Workflow:
             self.log.info("No new packages to upload")
 
         if install_error is not None:
-            teamcity_build_status(self.log, f'Conan build: {str(install_error)}')
+            self._report_build_problem(install_order, install_error)
             return False
 
         return True
+
+    def _report_build_problem(self, install_order: list[Any], install_error: ConanException) -> None:
+        """
+            Report the package that failed to build, and those that were never built, as a TeamCity build problem.
+        """
+        pending = [package.nodes[0].pref
+                   for recipe in install_order
+                   for package in recipe.packages.values()
+                   if package.binary == BINARY_BUILD and not package.nodes[0].prev]
+
+        # Conan stops at the first failure, so the first pending package is the one that failed, unless
+        # the error came from another step (e.g. a download), whose message won't start with its reference.
+        error_text = str(install_error)
+        if pending and error_text.startswith(f"{pending[0].ref}:"):
+            failed, unbuilt = pending[0], pending[1:]
+        else:
+            failed, unbuilt = None, pending
+
+        self.log.error(error_text)
+
+        reason = error_text.splitlines()[0] if error_text else type(install_error).__name__
+        description = f"Conan build failed: {reason}"
+        if unbuilt:
+            unbuilt_refs = list(dict.fromkeys(str(pref.ref) for pref in unbuilt))
+            description += f". Not built ({len(unbuilt_refs)}): {', '.join(unbuilt_refs)}"
+
+        identity = f"conan_build_{failed.ref.name}" if failed else "conan_install_failed"
+        teamcity_build_problem(self.log, description, re.sub(r"\W", "_", identity))
 
     def _report_build_order(self, install_order: list[Any]) -> None:
         """
