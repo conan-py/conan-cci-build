@@ -13,6 +13,14 @@ import os
 from conan.api.output import ConanOutput
 
 
+def teamcity_message(text: str, error_details: str, status="NORMAL") -> None:
+    if "TEAMCITY_VERSION" in os.environ:
+        # TeamCity syntax: ##teamcity[message text='<message text>' errorDetails='<error details>' status='<status value>']
+        print(
+            f"##teamcity[message text='{_escape_teamcity_value(text)}' errorDetails='{_escape_teamcity_value(error_details)}' status='{status}']",
+            flush=True)
+
+
 def teamcity_build_statistic(log, key: str, value: float) -> None:
     """
         Log a TeamCity service message to publish a build statistic.

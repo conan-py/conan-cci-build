@@ -12,6 +12,7 @@ from conan.cli.formatters.graph.graph import _render_graph
 from conan.cli.formatters.graph.info_graph_html import graph_info_html
 from conan.internal.errors import NotFoundException
 from conan.internal.graph.graph import DepsGraph, BINARY_BUILD
+from conan.internal.graph.install_graph import InstallGraph
 from conan.internal.model.profile import Profile
 
 from cci_build.conan_centre_index import find_cci_conanfile
@@ -246,7 +247,11 @@ class Workflow:
         """
             Locally build those binaries (for the given profile) that are missing at the remote.
         """
-        self.log.info("Building missing packages")
+        # The install order must be computed before installing: Conan updates the graph
+        # nodes during the install, so rebuilding it afterwards can fail or regroup packages.
+        install_order = InstallGraph(graph).install_order(flat=True)
+        self._report_build_order(install_order)
+
         install_error = self.api.install.install_binaries(deps_graph=graph, remotes=remotes, return_install_error=True)
 
         built = PackagesList()
@@ -276,3 +281,16 @@ class Workflow:
             return False
 
         return True
+
+    def _report_build_order(self, install_order: list[Any]) -> None:
+        """
+            Log which packages are about to be built
+        """
+        to_build = [package
+                    for recipe in install_order
+                    for package in recipe.packages.values()
+                    if package.binary == BINARY_BUILD]
+
+        self.log.info(f"Building {len(to_build)} missing packages")
+        for index, package in enumerate(to_build, start=1):
+            self.log.info(f"  {index} of {len(to_build)}: {package.nodes[0].pref} ({package.context})")
