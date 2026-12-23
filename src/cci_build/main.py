@@ -2,6 +2,7 @@
     Entrypoint for the cci-build (called from the conan extension command)
 """
 import argparse
+import sys
 from pathlib import Path
 
 from conan.api.conan_api import ConanAPI
@@ -47,4 +48,4 @@ def cci_build_command(_conan_api: ConanAPI, parser, *args):
     filtered_args = {k: v for k, v in vars(parsed_args).items() if k in Context.__dataclass_fields__.keys()}
     config = Context(**filtered_args)
     workflow = Workflow(ConanAPI(), ConanOutput())
-    workflow.run(config)
+    sys.exit(workflow.run(config))

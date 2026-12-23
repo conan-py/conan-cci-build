@@ -21,7 +21,7 @@ from cci_build.model.context import Context
 from cci_build.model.settings.types import PackageEntry
 from cci_build.package_parser import load_package_string
 from cci_build.profile_matcher import include_rules
-from cci_build.teamcity import teamcity_build_statistic, publish_teamcity_artifact
+from cci_build.teamcity import teamcity_build_statistic, publish_teamcity_artifact, teamcity_build_status
 from cci_build.template.render import render_packages_file
 
 
@@ -41,7 +41,7 @@ class Workflow:
         self.api = api
         self.log = logger
 
-    def run(self, ctx: Context) -> None:
+    def run(self, ctx: Context) -> int:
         """
             Perform a minimal build of one host (target) profile. The inputs
             to the process are:
@@ -75,7 +75,7 @@ class Workflow:
         t = render_packages_file(Path(ctx.packages_filename), self.profile_build, self.profile_host)
         pkgs = load_package_string(t)
         self.log.info(f"Found {len(pkgs)} packages")
-        teamcity_build_statistic(self.log, "CONAN_PACKAGE_COUNT", str(len(pkgs)))
+        teamcity_build_statistic(self.log, "CONAN_PACKAGE_COUNT", len(pkgs))
         for pkg in pkgs:
             self.log.info(f"Processing package '{pkg.name}:{pkg.version if pkg.version else "*"}'")
 
@@ -97,7 +97,10 @@ class Workflow:
                 html_path = self.dependency_graph_html(graph)
                 publish_teamcity_artifact(self.log, "conan-graph.zip", html_path)
 
-            self.install_and_upload_missing(graph, remote, remotes)
+            if not self.install_and_upload_missing(graph, remote, remotes):
+                return 99  # failure
+
+            return 0
         else:
             raise NotFoundException("No remote configured")
 
@@ -239,7 +242,7 @@ class Workflow:
             handle.write(_render_graph(deps_graph, template, template_folder))
         return html_path
 
-    def install_and_upload_missing(self, graph: DepsGraph, remote: Remote, remotes: list[Remote] | list[Any]):
+    def install_and_upload_missing(self, graph: DepsGraph, remote: Remote, remotes: list[Remote] | list[Any]) -> bool:
         """
             Locally build those binaries (for the given profile) that are missing at the remote.
         """
@@ -255,18 +258,21 @@ class Workflow:
 
         # How many packages were built this run
         built_count = len(built.serialize())
-        teamcity_build_statistic(self.log, "CONAN_BUILT_COUNT", str(built_count))
+        teamcity_build_statistic(self.log, "CONAN_BUILT_COUNT", built_count)
 
         # Total dependencies found
         total_dependencies = len([node for node in graph.nodes if node.ref])
-        teamcity_build_statistic(self.log, "CONAN_PACKAGE_DEPENDENCIES", str(total_dependencies))
+        teamcity_build_statistic(self.log, "CONAN_PACKAGE_DEPENDENCIES", total_dependencies)
 
         if built:
-            self.log.info("Upload {built_count} packages")
+            self.log.info(f"Upload {built_count} packages")
             self.api.upload.upload_full(
                 built, remote, enabled_remotes=remotes, check_integrity=True, dry_run=False)
         else:
             self.log.info("No new packages to upload")
 
         if install_error is not None:
-            raise install_error
+            teamcity_build_status(self.log, f'Conan build: {str(install_error)}')
+            return False
+
+        return True
