@@ -306,10 +306,8 @@ class Workflow:
         identity = f"conan_build_{failed.ref.name}" if failed else "conan_install_failed"
         teamcity_build_problem(self.log, f"Conan build failed: {reason}", identity)
 
-        stopped_at = f" (Conan stopped after {failed.ref} failed)" if failed else ""
         for pref in {pref.ref.name: pref for pref in unbuilt}.values():
-            teamcity_build_problem(
-                self.log, f"Not built: {pref.ref}{stopped_at}", f"conan_not_built_{pref.ref.name}")
+            teamcity_build_problem(self.log, f"Not built: {pref.ref}", f"conan_not_built_{pref.ref.name}")
 
     def _report_build_order(self, install_order: list[Any]) -> None:
         """
