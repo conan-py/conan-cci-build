@@ -9,6 +9,7 @@
       - https://www.jetbrains.com/help/teamcity/service-messages.html
 """
 import os
+import re
 
 from conan.api.output import ConanOutput
 
@@ -59,9 +60,9 @@ def teamcity_build_problem(log: ConanOutput, description: str, identity: str | N
     """
         Log a TeamCity message to report a build problem, which marks the build as failed.
 
-        The description is truncated to 4000 characters. The optional identity must be a
-        valid Java identifier of at most 60 characters and should stay the same across builds
-        for the same problem; if omitted, TeamCity derives it from the description.
+        The description is truncated to 4000 characters. The optional identity should stay the
+        same across builds for the same problem, and is converted to a valid Java identifier of
+        at most 60 characters; if omitted, TeamCity derives it from the description.
 
         see:
           - https://www.jetbrains.com/help/teamcity/service-messages.html#Reporting+Build+Problems
@@ -71,8 +72,18 @@ def teamcity_build_problem(log: ConanOutput, description: str, identity: str | N
     if "TEAMCITY_VERSION" in os.environ:
         message = f"##teamcity[buildProblem description='{_escape_teamcity_value(description[:_TC_PROBLEM_DESCRIPTION_MAX])}'"
         if identity:
-            message += f" identity='{_escape_teamcity_value(identity[:_TC_PROBLEM_IDENTITY_MAX])}'"
+            message += f" identity='{_teamcity_identity(identity)}'"
         print(f"{message}]", flush=True)
+
+
+def _teamcity_identity(value: str) -> str:
+    """
+        Convert a value to a valid TeamCity problem identity: a Java identifier of at most 60 characters.
+    """
+    identity = re.sub(r"\W", "_", value)
+    if identity[:1].isdigit():
+        identity = f"_{identity}"
+    return identity[:_TC_PROBLEM_IDENTITY_MAX]
 
 
 # Define the translation table once at the module level

@@ -1,7 +1,6 @@
 """
     Main workflow for building the packages.
 """
-import re
 from os import path
 from pathlib import Path
 from typing import Tuple, List, Optional, Any
@@ -286,7 +285,7 @@ class Workflow:
 
     def _report_build_problem(self, install_order: list[Any], install_error: ConanException) -> None:
         """
-            Report the package that failed to build, and those that were never built, as a TeamCity build problem.
+            Report the package that failed to build, and each package that was never built, as TeamCity build problems.
         """
         pending = [package.nodes[0].pref
                    for recipe in install_order
@@ -304,13 +303,13 @@ class Workflow:
         self.log.error(error_text)
 
         reason = error_text.splitlines()[0] if error_text else type(install_error).__name__
-        description = f"Conan build failed: {reason}"
-        if unbuilt:
-            unbuilt_refs = list(dict.fromkeys(str(pref.ref) for pref in unbuilt))
-            description += f". Not built ({len(unbuilt_refs)}): {', '.join(unbuilt_refs)}"
-
         identity = f"conan_build_{failed.ref.name}" if failed else "conan_install_failed"
-        teamcity_build_problem(self.log, description, re.sub(r"\W", "_", identity))
+        teamcity_build_problem(self.log, f"Conan build failed: {reason}", identity)
+
+        stopped_at = f" (Conan stopped after {failed.ref} failed)" if failed else ""
+        for pref in {pref.ref.name: pref for pref in unbuilt}.values():
+            teamcity_build_problem(
+                self.log, f"Not built: {pref.ref}{stopped_at}", f"conan_not_built_{pref.ref.name}")
 
     def _report_build_order(self, install_order: list[Any]) -> None:
         """
